@@ -94,6 +94,10 @@ final class LiveTranslateTests: XCTestCase {
         XCTAssertEqual(offline.recovery, .retryTranscription)
     }
 
+    func testSileroVADModelIsBundled() {
+        XCTAssertNotNil(WhisperCppEngine.vadModelURL)
+    }
+
     func testPickNextPrefersSeekTarget() {
         let chunks = [
             AudioChunk(samples: [], startTime: 0, duration: 10),

@@ -6,6 +6,10 @@ final class WhisperCppEngine: SpeechEngine, @unchecked Sendable {
         ggml_backend_load_all()
     }()
 
+    /// Silero VAD skips music and silence, where Whisper otherwise hallucinates
+    /// captions like "Thank you for watching." Bundled with the app (885 KB).
+    static let vadModelURL: URL? = Bundle.main.url(forResource: "ggml-silero-v6.2.0", withExtension: "bin")
+
     private var ctx: OpaquePointer?
     private let lock = NSLock()
 
@@ -56,12 +60,20 @@ final class WhisperCppEngine: SpeechEngine, @unchecked Sendable {
         params.n_threads = Int32(max(2, min(8, ProcessInfo.processInfo.processorCount)))
         params.no_context = true
         params.single_segment = false
+        params.suppress_nst = true
 
         let lang = request.sourceLanguage ?? "auto"
+        let vadPath = Self.vadModelURL?.path ?? ""
         let rc = lang.withCString { cLang in
             params.language = cLang
-            return request.audioSamples.withUnsafeBufferPointer { buf in
-                whisper_full(localCtx, params, buf.baseAddress, Int32(buf.count))
+            return vadPath.withCString { cVad in
+                if !vadPath.isEmpty {
+                    params.vad = true
+                    params.vad_model_path = cVad
+                }
+                return request.audioSamples.withUnsafeBufferPointer { buf in
+                    whisper_full(localCtx, params, buf.baseAddress, Int32(buf.count))
+                }
             }
         }
         guard rc == 0 else {
