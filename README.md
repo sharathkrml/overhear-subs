@@ -10,7 +10,9 @@ Native macOS app that plays a local video, transcribes its audio locally with Wh
 - Modes: **Translate to English** (default) or **Transcribe**. Source language is auto-detected.
 - Progressive subtitle overlay while processing.
 - Captions sidebar (click a line to seek).
-- Download Whisper models from the app (`small` default, `base` fallback).
+- Download Whisper models from the app (`small` default, `base` fallback), and delete them to reclaim disk space.
+- Re-transcribe on demand when you want fresh subtitles instead of the cached result.
+- Inline error banners with recovery actions, and Cancel while transcription is running.
 - SQLite cache for transcription results; reopening the same video reuses cached subtitles for the same model/mode.
 - Export subtitles as `.srt`.
 

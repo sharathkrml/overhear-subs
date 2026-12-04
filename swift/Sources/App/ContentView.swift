@@ -8,6 +8,11 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if let error = app.error {
+                ErrorBanner(error: error) { app.recover(from: $0) } dismiss: { app.dismissError() }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+            }
             Divider()
             HSplitView {
                 playerArea
@@ -34,43 +39,83 @@ struct ContentView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            Button("Open Video") { app.openVideo() }
+        HStack(spacing: 10) {
+            Button {
+                app.openVideo()
+            } label: {
+                Label("Open Video…", systemImage: "folder")
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut("o", modifiers: .command)
+            .help("Open a local video (⌘O)")
 
             Button {
-                app.showModelSheet = true
+                app.retranscribe()
             } label: {
-                Label("Models", systemImage: "arrow.down.circle")
+                Image(systemName: "arrow.clockwise")
             }
+            .disabled(app.videoURL == nil || app.isTranscribing || app.downloadingModel != nil)
+            .help(retranscribeHelp)
+            .accessibilityLabel("Re-transcribe")
 
-            Button("Export SRT") { app.exportSRT() }
-                .disabled(app.segments.isEmpty)
+            Button {
+                app.exportSRT()
+            } label: {
+                Label("Export SRT", systemImage: "square.and.arrow.up")
+            }
+            .disabled(app.segments.isEmpty)
+            .keyboardShortcut("e", modifiers: .command)
+            .help("Export subtitles as an SRT file (⌘E)")
 
-            Divider().frame(height: 20)
+            Divider().frame(height: 18)
 
             Picker("Model", selection: $app.selectedModel) {
                 ForEach(WhisperModelOption.allCases) { option in
                     Text(option.label).tag(option)
                 }
             }
-            .frame(width: 150)
+            .frame(width: 175)
 
             Picker("Mode", selection: $app.mode) {
                 ForEach(TranscriptionMode.allCases) { mode in
                     Text(mode.label).tag(mode)
                 }
             }
-            .frame(width: 190)
+            .frame(width: 215)
+
+            Button {
+                app.showModelSheet = true
+            } label: {
+                Label("Models", systemImage: "shippingbox")
+            }
+            .help("Download or remove Whisper models")
+
+            Spacer()
 
             Toggle("Subtitles", isOn: $app.subtitlesEnabled)
                 .toggleStyle(.switch)
 
-            Toggle("Captions Panel", isOn: $app.showSidebar)
-                .toggleStyle(.switch)
-
-            Spacer()
+            Button {
+                app.showSidebar.toggle()
+            } label: {
+                Image(systemName: "sidebar.left")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(app.showSidebar ? .primary : .secondary)
+            .help(app.showSidebar ? "Hide Captions panel" : "Show Captions panel")
+            .accessibilityLabel("Captions panel")
+            .accessibilityValue(app.showSidebar ? "Shown" : "Hidden")
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
+    private var retranscribeHelp: String {
+        if app.videoURL == nil { return "Open a video first." }
+        if app.isTranscribing { return "Wait for the current transcription to finish." }
+        if app.downloadingModel != nil { return "Wait for the model download to finish." }
+        if app.modelStatus != .ready { return "Download \(app.selectedModel.label) first." }
+        return "Replace the current subtitles with a fresh transcription"
     }
 
     private var playerArea: some View {
@@ -94,15 +139,22 @@ struct ContentView: View {
                         }
                     }
             } else {
-                VStack(spacing: 12) {
-                    Image(systemName: "film")
-                        .font(.system(size: 44))
-                        .foregroundStyle(.secondary)
-                    Text("Open a local video to start")
-                        .foregroundStyle(.secondary)
-                    Text("Subtitles will appear progressively after processing starts.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                VStack {
+                    Spacer()
+                    VStack(spacing: 12) {
+                        Image(systemName: "film")
+                            .font(.system(size: 44))
+                            .foregroundStyle(.secondary)
+                        Text("Open a local video to start")
+                            .foregroundStyle(.secondary)
+                        Text("Subtitles are generated on this Mac and appear while it plays.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        Button("Open Video…") { app.openVideo() }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                    }
+                    Spacer()
                 }
             }
 
@@ -153,18 +205,26 @@ struct ContentView: View {
             Divider()
 
             if app.segments.isEmpty {
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     Spacer()
                     Image(systemName: "captions.bubble")
                         .font(.system(size: 28))
                         .foregroundStyle(.secondary)
-                    Text(app.isTranscribing ? "Transcribing..." : "No captions loaded")
+                    Text(sidebarEmptyTitle)
                         .foregroundStyle(.secondary)
                     if !app.isTranscribing, app.videoURL != nil {
-                        Text("Download a model or wait for transcription.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+                        if app.modelStatus != .ready {
+                            Text("Download \(app.selectedModel.label) to generate subtitles.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            Button("Open Models") { app.showModelSheet = true }
+                        } else {
+                            Text("Generate subtitles for this video.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("Start Transcription") { app.retranscribe() }
+                        }
                     }
                     Spacer()
                 }
@@ -206,11 +266,18 @@ struct ContentView: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
+    private var sidebarEmptyTitle: String {
+        if app.isTranscribing { return "Transcribing…" }
+        if app.videoURL == nil { return "No video open" }
+        return "No captions yet"
+    }
+
     private var statusBar: some View {
         HStack(spacing: 12) {
             Circle()
                 .fill(app.modelStatus.color)
                 .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
             Text(app.statusLine)
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -222,6 +289,9 @@ struct ContentView: View {
                 Text("\(Int(app.progress * 100))%")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
+                Button("Cancel") { app.cancelTranscription() }
+                    .controlSize(.small)
+                    .help("Stop generating subtitles")
             } else if app.downloadingModel != nil {
                 ProgressView(value: app.downloadProgress)
                     .frame(width: 180)

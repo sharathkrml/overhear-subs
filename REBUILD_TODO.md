@@ -27,12 +27,12 @@ Last updated: 2026-12-04
 - [x] Basic tests (SRT formatting + subtitle cache save/load/miss-on-file-change). `xcodebuild ... test` passes.
 - [x] Pin SHA256 checksums for model downloads (`ggml-small.bin` / `ggml-base.bin` from HF LFS pointers); streaming hash verification.
 - [x] In-process whisper.cpp integration (replaced CLI shell-out). `shortcut:` links Homebrew `libwhisper` (1.9.6) via bridging header; bundle as xcframework/SPM for a shippable app.
+- [x] Re-transcribe action, model delete (with confirmation), structured error banners with recovery actions, cancel transcription, and empty-state next steps (Apple HIG pass).
 
 ## Pending / follow-ups
 - [ ] Bundle whisper.cpp as xcframework/SPM pinned release for distribution (current Homebrew link is dev-machine-only).
 - [ ] Manual benchmark on target M1 Pro (time-to-first-subtitle, memory, realtime factor).
 - [ ] Stream-window chunking for very long videos (current in-memory buffer shortcut).
-- [ ] Optional: re-transcribe action, model delete, richer error states.
 
 ## Notes
 - Product wording: "other language -> English" (not Japanese-specific).

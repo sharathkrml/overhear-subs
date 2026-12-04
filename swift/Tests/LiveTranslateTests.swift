@@ -59,6 +59,41 @@ final class LiveTranslateTests: XCTestCase {
         XCTAssertNil(store.load(videoURL: video, model: .base, mode: .transcribe))
     }
 
+    func testModelStoreDeleteRemovesModelAndPartialDownload() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = ModelStore(baseDir: dir)
+        try store.ensureDirs()
+        let modelURL = store.modelURL(for: .base)
+        try Data("model".utf8).write(to: modelURL)
+        let partial = store.modelsDir.appendingPathComponent("ggml-base.bin.download")
+        try Data("partial".utf8).write(to: partial)
+
+        XCTAssertTrue(store.isInstalled(model: .base))
+        try store.delete(model: .base)
+        XCTAssertFalse(store.isInstalled(model: .base))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path))
+    }
+
+    func testAppErrorMapsActionableFailures() {
+        let noAudio = AppError.make(
+            from: NSError(domain: "LiveTranslate", code: 10),
+            during: .transcription
+        )
+        XCTAssertEqual(noAudio.title, "This video has no audio")
+        XCTAssertNil(noAudio.recovery)
+
+        let damaged = AppError.make(
+            from: NSError(domain: "LiveTranslate", code: 1),
+            during: .download(.small)
+        )
+        XCTAssertEqual(damaged.recovery, .retryDownload(.small))
+
+        let offline = AppError.make(from: URLError(.notConnectedToInternet), during: .transcription)
+        XCTAssertEqual(offline.recovery, .retryTranscription)
+    }
+
     func testPickNextPrefersSeekTarget() {
         let chunks = [
             AudioChunk(samples: [], startTime: 0, duration: 10),

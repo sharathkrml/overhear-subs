@@ -20,7 +20,7 @@ final class AppModel: ObservableObject {
     @Published var videoDurationSeconds: Double = 0
     @Published var downloadProgress: Double = 0
     @Published var downloadingModel: WhisperModelOption?
-    @Published var downloadError: String?
+    @Published var error: AppError?
     @Published var statusLine: String = "Ready. Open a video."
     @Published var showModelSheet = false
     @Published var showSidebar = true
@@ -47,6 +47,7 @@ final class AppModel: ObservableObject {
 
     func loadVideo(url: URL) {
         stopObservation()
+        error = nil
         videoURL = url
         segments = []
         currentSubtitleText = nil
@@ -82,6 +83,7 @@ final class AppModel: ObservableObject {
     }
 
     func modelOrModeChanged() {
+        error = nil
         refreshModelStatus()
         guard videoURL != nil else { return }
         loadCachedOrTranscribe()
@@ -93,7 +95,7 @@ final class AppModel: ObservableObject {
         Task {
             do {
                 downloadingModel = model
-                downloadError = nil
+                error = nil
                 if selectedModel == model { modelStatus = .downloading(0) }
                 downloadProgress = 0
                 statusLine = "Downloading \(model.fileName)..."
@@ -112,6 +114,7 @@ final class AppModel: ObservableObject {
                     modelStatus = .ready
                 }
                 downloadingModel = nil
+                error = nil
                 statusLine = "Downloaded \(model.fileName)."
                 refreshModelStatus()
                 if videoURL != nil, selectedModel == model {
@@ -119,11 +122,89 @@ final class AppModel: ObservableObject {
                 }
             } catch {
                 if selectedModel == model { modelStatus = .failed(error.localizedDescription) }
-                downloadError = error.localizedDescription
+                self.error = AppError.make(from: error, during: .download(model))
                 downloadingModel = nil
-                statusLine = "Download failed: \(error.localizedDescription)"
+                statusLine = "Download failed."
             }
         }
+    }
+
+    func deleteModel(_ model: WhisperModelOption) {
+        guard downloadingModel != model else { return }
+        let stopsTranscription = isTranscribing && selectedModel == model
+        if selectedModel == model {
+            transcriber?.cancel()
+            transcriber = nil
+            isTranscribing = false
+            if stopsTranscription {
+                progress = 0
+                transcribedRanges = []
+                segments = []
+            }
+        }
+        do {
+            try ModelStore.shared.delete(model: model)
+            error = nil
+            if selectedModel == model {
+                refreshModelStatus()
+                if stopsTranscription {
+                    statusLine = "Deleted \(model.label). Transcription stopped."
+                } else if videoURL != nil, !segments.isEmpty {
+                    statusLine = "Deleted \(model.label). Existing subtitles stay available."
+                } else {
+                    statusLine = "Deleted \(model.label). Download it again to transcribe."
+                }
+            } else {
+                statusLine = "Deleted \(model.label)."
+            }
+        } catch {
+            self.error = AppError(
+                title: "Couldn't delete \(model.label)",
+                message: error.localizedDescription,
+                systemImage: "trash",
+                recovery: nil
+            )
+        }
+    }
+
+    /// Rebuilds subtitles even when a cached transcript exists.
+    func retranscribe() {
+        guard videoURL != nil, !isTranscribing else { return }
+        guard ModelStore.shared.isInstalled(model: selectedModel) else {
+            error = AppError(
+                title: "Model not downloaded",
+                message: "Download \(selectedModel.label) before transcribing.",
+                systemImage: "arrow.down.circle",
+                recovery: .openModels
+            )
+            return
+        }
+        error = nil
+        loadCachedOrTranscribe(useCache: false)
+    }
+
+    func cancelTranscription() {
+        guard isTranscribing else { return }
+        transcriber?.cancel()
+        transcriber = nil
+        isTranscribing = false
+        statusLine = "Transcription cancelled."
+    }
+
+    func recover(from recovery: AppError.Recovery) {
+        switch recovery {
+        case .retryTranscription:
+            retranscribe()
+        case .retryDownload(let model):
+            downloadModel(model)
+        case .openModels:
+            error = nil
+            showModelSheet = true
+        }
+    }
+
+    func dismissError() {
+        error = nil
     }
 
     func exportSRT() {
@@ -134,9 +215,11 @@ final class AppModel: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url {
             do {
                 try SRTExporter.export(segments: segments, to: url)
+                error = nil
                 statusLine = "Exported SRT to \(url.lastPathComponent)."
             } catch {
-                statusLine = "Export failed: \(error.localizedDescription)"
+                self.error = AppError.make(from: error, during: .export)
+                statusLine = "Export failed."
             }
         }
     }
@@ -165,16 +248,17 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func loadCachedOrTranscribe() {
+    private func loadCachedOrTranscribe(useCache: Bool = true) {
         guard let videoURL else { return }
         let model = selectedModel
         let mode = self.mode
         transcriber?.cancel()
+        transcriber = nil
         isTranscribing = false
         progress = 0
         transcribedRanges = []
 
-        if let cached = SubtitleStore.shared.load(videoURL: videoURL, model: model, mode: mode), !cached.isEmpty {
+        if useCache, let cached = SubtitleStore.shared.load(videoURL: videoURL, model: model, mode: mode), !cached.isEmpty {
             segments = cached
             statusLine = "Loaded \(cached.count) cached subtitle lines (\(model.label), \(mode.label))."
             markFullyTranscribed()
@@ -216,11 +300,17 @@ final class AppModel: ObservableObject {
                     self.transcribedRanges = [TimeRange(start: 0, end: self.videoDurationSeconds)]
                 }
                 SubtitleStore.shared.save(videoURL: videoURL, model: model, mode: mode, segments: self.segments)
-                self.statusLine = "Transcription complete. \(self.segments.count) subtitle lines."
+                if self.segments.isEmpty {
+                    self.statusLine = "Transcription complete. No speech detected."
+                } else {
+                    self.statusLine = "Transcription complete. \(self.segments.count) subtitle lines."
+                }
             },
             onError: { [weak self] err in
-                self?.isTranscribing = false
-                self?.statusLine = "Transcription failed: \(err.localizedDescription)"
+                guard let self else { return }
+                self.isTranscribing = false
+                self.error = AppError.make(from: err, during: .transcription)
+                self.statusLine = "Transcription stopped."
             }
         )
     }

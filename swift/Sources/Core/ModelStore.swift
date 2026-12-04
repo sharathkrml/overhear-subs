@@ -5,8 +5,14 @@ final class ModelStore {
     static let shared = ModelStore()
 
     private let fm = FileManager.default
+    private let customBaseDir: URL?
+
+    init(baseDir: URL? = nil) {
+        customBaseDir = baseDir
+    }
 
     var baseDir: URL {
+        if let customBaseDir { return customBaseDir }
         let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return appSupport.appendingPathComponent("LiveTranslate", isDirectory: true)
     }
@@ -29,6 +35,16 @@ final class ModelStore {
 
     func ensureDirs() throws {
         try fm.createDirectory(at: modelsDir, withIntermediateDirectories: true)
+    }
+
+    func delete(model: WhisperModelOption) throws {
+        let urls = [
+            modelURL(for: model),
+            modelsDir.appendingPathComponent(model.fileName + ".download"),
+        ]
+        for url in urls where fm.fileExists(atPath: url.path) {
+            try fm.removeItem(at: url)
+        }
     }
 
     private func sha256(of url: URL) throws -> String {

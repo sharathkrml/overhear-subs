@@ -3,6 +3,7 @@ import SwiftUI
 struct ModelDownloadSheet: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.dismiss) private var dismiss
+    @State private var pendingDelete: WhisperModelOption?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -19,14 +20,12 @@ struct ModelDownloadSheet: View {
                     .keyboardShortcut(.defaultAction)
             }
 
-            ForEach(WhisperModelOption.allCases) { model in
-                modelRow(model)
+            if let error = app.error, error.isDownloadError {
+                ErrorBanner(error: error) { app.recover(from: $0) } dismiss: { app.dismissError() }
             }
 
-            if let err = app.downloadError {
-                Text(err)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+            ForEach(WhisperModelOption.allCases) { model in
+                modelRow(model)
             }
 
             Divider()
@@ -42,6 +41,31 @@ struct ModelDownloadSheet: View {
         }
         .padding(20)
         .frame(width: 560)
+        .alert(
+            pendingDelete.map { "Delete \($0.label)?" } ?? "Delete model?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            presenting: pendingDelete
+        ) { model in
+            Button("Delete", role: .destructive) {
+                app.deleteModel(model)
+                pendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+        } message: { model in
+            Text(deleteMessage(for: model))
+        }
+    }
+
+    private func deleteMessage(for model: WhisperModelOption) -> String {
+        let size = ModelStore.shared.installedSize(model: model)
+            .map { " (\(Self.formatBytes($0)))" } ?? ""
+        if app.selectedModel == model, app.isTranscribing {
+            return "This stops the current transcription and removes the model file\(size) from disk. You can download it again later."
+        }
+        return "This removes the model file\(size) from disk. You can download it again later."
     }
 
     @ViewBuilder
@@ -86,9 +110,20 @@ struct ModelDownloadSheet: View {
                         .font(.caption.monospacedDigit())
                         .frame(width: 42, alignment: .trailing)
                 } else if installed {
-                    Label("Ready", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                        .font(.callout)
+                    HStack(spacing: 8) {
+                        Label("Ready", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                            .font(.callout)
+                        Button {
+                            pendingDelete = model
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(app.downloadingModel == model)
+                        .help("Delete \(model.label)")
+                        .accessibilityLabel("Delete \(model.label)")
+                    }
                 } else {
                     Button("Download") {
                         app.downloadModel(model)
