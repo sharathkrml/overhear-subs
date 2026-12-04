@@ -122,22 +122,7 @@ struct ContentView: View {
         ZStack(alignment: .bottom) {
             Color.black
             if let player = app.player {
-                PlayerView(player: player)
-                    .overlay(alignment: .bottom) {
-                        if app.subtitlesEnabled, let text = app.currentSubtitleText {
-                            Text(text)
-                                .font(.system(size: 28, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .background(.black.opacity(0.65))
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .padding(.bottom, 48)
-                                .padding(.horizontal, 40)
-                                .transition(.opacity)
-                        }
-                    }
+                PlayerView(player: player, subtitle: app.subtitlesEnabled ? app.currentSubtitleText : nil)
             } else {
                 VStack {
                     Spacer()

@@ -18,8 +18,8 @@ targets:
     platform: macOS
     sources:
       - path: Sources
-    resources:
       - path: Resources
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sharath.LiveTranslate

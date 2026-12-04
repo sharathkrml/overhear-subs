@@ -19,6 +19,7 @@
 		8424DAD05BC6D87B7A0755FB /* SpeechEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42E720A9207E9A0519FB3B6 /* SpeechEngine.swift */; };
 		853B63B80A426CFAE0D245E6 /* ModelStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98BB93135D7F4373BFEE1D64 /* ModelStore.swift */; };
 		981D0ADF7E14B31AACE0EC41 /* PlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4DE7CFE15DAD59C0837487 /* PlayerView.swift */; };
+		98352B3F17BBAA5AA8238858 /* ggml-silero-v6.2.0.bin in Resources */ = {isa = PBXBuildFile; fileRef = AE552C0030DD8515B36FE7F4 /* ggml-silero-v6.2.0.bin */; };
 		A6DF8FD510BB8EABC46EF521 /* LiveTranslateApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 611D3D61926B15DB6C7DA17D /* LiveTranslateApp.swift */; };
 		A955874D2496889392C7D13B /* AudioChunker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A305A3133C72274EA8B734F1 /* AudioChunker.swift */; };
 		C0B350D65F54E8A2257B2681 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B96F98133483E8E51CC79D84 /* AppModel.swift */; };
@@ -48,6 +49,7 @@
 		98BB93135D7F4373BFEE1D64 /* ModelStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelStore.swift; sourceTree = "<group>"; };
 		A305A3133C72274EA8B734F1 /* AudioChunker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioChunker.swift; sourceTree = "<group>"; };
 		A44A8F93BF497BE396143A8A /* SubtitleStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleStore.swift; sourceTree = "<group>"; };
+		AE552C0030DD8515B36FE7F4 /* ggml-silero-v6.2.0.bin */ = {isa = PBXFileReference; lastKnownFileType = archive.macbinary; path = "ggml-silero-v6.2.0.bin"; sourceTree = "<group>"; };
 		B13BA96FA0EBC2FCDE1BC1D9 /* ModelDownloadSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelDownloadSheet.swift; sourceTree = "<group>"; };
 		B69C719DDD9AAF384567DBEF /* ErrorBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErrorBanner.swift; sourceTree = "<group>"; };
 		B96F98133483E8E51CC79D84 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
@@ -95,9 +97,18 @@
 			path = Tests;
 			sourceTree = "<group>";
 		};
+		9A362F72F32CAFF6FC809394 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				AE552C0030DD8515B36FE7F4 /* ggml-silero-v6.2.0.bin */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
 		A505F6B7AA6070E7ECA64E3D = {
 			isa = PBXGroup;
 			children = (
+				9A362F72F32CAFF6FC809394 /* Resources */,
 				D46137C85AFBE1B4D55BBDA4 /* Sources */,
 				3F873E71030EC44D6E71705A /* Tests */,
 				F4E83606DFE7C7B67266580E /* Products */,
@@ -149,6 +160,7 @@
 			buildConfigurationList = 0CEE29AAAD660AC380B5B756 /* Build configuration list for PBXNativeTarget "LiveTranslate" */;
 			buildPhases = (
 				68731D2E94C364B97ABBC2AF /* Sources */,
+				E07D52F06D602D4EDED207DA /* Resources */,
 			);
 			buildRules = (
 			);
@@ -194,6 +206,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		E07D52F06D602D4EDED207DA /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				98352B3F17BBAA5AA8238858 /* ggml-silero-v6.2.0.bin in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		68731D2E94C364B97ABBC2AF /* Sources */ = {
