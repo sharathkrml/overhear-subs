@@ -26,12 +26,20 @@ final class AppModel: ObservableObject {
     @Published var showSidebar = true
 
     private var timeObserver: Any?
+    private var keyMonitor: Any?
     private var transcriber: TranscriptionPipeline?
     private let cursor = TranscriptionCursor()
     private var lastObservedTime: Double = 0
 
     init() {
         refreshModelStatus()
+        // Arrow keys seek regardless of which control inside the window has focus.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, self.handleSeekKey(event) else { return event }
+                return nil
+            }
+        }
     }
 
     func openVideo() {
@@ -232,6 +240,64 @@ final class AppModel: ObservableObject {
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
         currentSubtitleText = segment.text
         currentSegmentID = segment.id
+    }
+
+    /// ←/→ jumps to the nearest subtitle start within 10s, otherwise skips 10s.
+    func seek(by direction: Int) {
+        guard let player, videoURL != nil else { return }
+        let current = max(0, player.currentTime().seconds)
+        let target = Self.seekTarget(
+            from: current,
+            direction: direction,
+            segments: segments,
+            duration: videoDurationSeconds
+        )
+        cursor.set(target)
+        lastObservedTime = target
+        let time = CMTime(seconds: target, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        updateCurrentSubtitle(for: target)
+    }
+
+    nonisolated static func seekTarget(
+        from current: Double,
+        direction: Int,
+        segments: [SubtitleSegment],
+        duration: Double,
+        window: Double = 10
+    ) -> Double {
+        let starts = segments.map(\.start)
+        let target: Double
+        if direction >= 0 {
+            if let next = starts.filter({ $0 > current + 0.05 }).min(), next - current <= window {
+                target = next
+            } else {
+                target = current + window
+            }
+        } else if let cue = segments.first(where: { current > $0.start && current <= $0.end }),
+                  current - cue.start > 0.5 {
+            target = cue.start // restart the cue we are inside first
+        } else if let prev = starts.filter({ $0 < current - 0.05 }).max(), current - prev <= window {
+            target = prev
+        } else {
+            target = current - window
+        }
+        let lower = max(0, target)
+        return duration > 0 ? min(lower, duration) : lower
+    }
+
+    private func handleSeekKey(_ event: NSEvent) -> Bool {
+        guard player != nil, videoURL != nil else { return false }
+        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
+        // Ignore sheets (model picker) and open/save panels.
+        guard let window = NSApp.keyWindow, window.sheetParent == nil, !(window is NSPanel) else { return false }
+        guard !(window.firstResponder is NSTextView) else { return false }
+        switch event.keyCode {
+        case 123: seek(by: -1) // ←
+        case 124: seek(by: 1) // →
+        default: return false
+        }
+        return true
     }
 
     func refreshModelStatus() {

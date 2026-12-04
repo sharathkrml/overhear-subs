@@ -110,4 +110,21 @@ final class LiveTranslateTests: XCTestCase {
         XCTAssertEqual(TranscriptionPipeline.pickNext(pending: pending, chunks: chunks, target: 100), 0) // backfill
         XCTAssertEqual(TranscriptionPipeline.pickNext(pending: [0, 1], chunks: chunks, target: 10), 1)
     }
+
+    func testSeekTargetPrefersNearbySubtitleThenSkipsTenSeconds() {
+        let segs = [
+            SubtitleSegment(start: 20, end: 22, text: "a"),
+            SubtitleSegment(start: 40, end: 42, text: "b"),
+        ]
+        func target(_ current: Double, _ direction: Int) -> Double {
+            AppModel.seekTarget(from: current, direction: direction, segments: segs, duration: 100)
+        }
+        XCTAssertEqual(target(15, 1), 20) // next subtitle within 10s
+        XCTAssertEqual(target(5, 1), 15) // no subtitle within 10s -> +10s
+        XCTAssertEqual(target(25, -1), 20) // previous subtitle within 10s
+        XCTAssertEqual(target(60, -1), 50) // no subtitle within 10s -> -10s
+        XCTAssertEqual(target(21, -1), 20) // inside a cue -> restart it
+        XCTAssertEqual(target(95, 1), 100) // clamp to duration
+        XCTAssertEqual(target(5, -1), 0) // clamp to zero
+    }
 }
