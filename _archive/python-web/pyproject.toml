@@ -19,11 +19,23 @@ dependencies = [
     "huggingface-hub>=1.0",
 ]
 
+[project.optional-dependencies]
+# Upstream main supports huggingface-hub 1.x, unlike the older PyPI release.
+# Kept optional: WhisperX brings PyTorch and runs on CPU on macOS.
+whisperx = [
+    "whisperx @ git+https://github.com/m-bain/whisperX.git ; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    # pyannote only sets a lower bound; WhisperX's alignment path needs 2.8.
+    "torchaudio~=2.8.0 ; sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+
 [dependency-groups]
 dev = ["pytest>=8"]
 
 [tool.uv]
 package = false
+# The app requires Apple Silicon; locking only that target also keeps optional
+# WhisperX's PyTorch requirements from conflicting with unused platform builds.
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

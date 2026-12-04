@@ -9,3 +9,10 @@ brag-output*/
 .claude/
 agent/
 .hyperframes/
+
+# macOS / Xcode
+.DS_Store
+swift/build/
+swift/DerivedData/
+*.xcuserstate
+xcuserdata/

@@ -43,12 +43,12 @@ TTS_ON = os.environ.get("LT_TTS", "0") not in ("0", "", "false", "no")
 log = logging.getLogger("overhear-subs")
 
 
-def _warm_backend() -> None:
-    """Load the ASR weights at boot, not on the first chunk of a video."""
+def _warm_backend(name: str) -> None:
+    """Load the selected ASR weights without blocking model selection."""
     try:
-        backends.get_backend().warm()
+        backends.get_backend(name).warm()
     except Exception:
-        log.exception("model warm-up failed; it will load lazily on first use")
+        log.exception("%s warm-up failed; it will load lazily on first use", name)
 
 
 def _warm_tts() -> None:
@@ -87,8 +87,8 @@ def _prune_cache() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    # Backgrounded so the server can answer before a ~3 GB first-run download.
-    threading.Thread(target=_warm_backend, daemon=True, name="warm-backend").start()
+    # No ASR warm-up here: opening a video must not download or load a model
+    # until the user explicitly selects one.
     threading.Thread(target=_prune_cache, daemon=True, name="cache-prune").start()
     yield
 
@@ -218,8 +218,13 @@ def _tts_state() -> dict:
 
 
 def _asr_state() -> dict:
-    """Which transcription engine is selected; cheap enough for the 2 Hz pump."""
-    return backends.asr_state()
+    """Selected engine and whether this video is waiting for a selection."""
+    state = backends.asr_state()
+    state.update(
+        has_media=session.path is not None,
+        started=bool(session.scheduler and getattr(session.scheduler, "started", False)),
+    )
+    return state
 
 
 def _chapters_state() -> dict:
@@ -319,6 +324,7 @@ async def websocket(client: WebSocket) -> None:
                         "path": str(session.path),
                         "duration": session.scheduler.chunks[-1][1],
                         "chunks": len(session.scheduler.chunks),
+                        "started": session.scheduler.started,
                         "playback": session.playback.state() if session.playback else None,
                     }
                     if session.path and session.scheduler
@@ -380,6 +386,12 @@ def open_media(req: OpenReq) -> dict:
         _OPEN_LOCK.release()
 
 
+def _tts_root(path: Path) -> Path:
+    # Before selection there is no engine name yet. set_asr replaces this
+    # pending directory before the scheduler can emit its first cue.
+    return CACHE_DIR / "tts" / _cache_key(path) / (backends.current_backend_name() or "pending")
+
+
 def _open(path: Path) -> dict:
     global _open_gen
     _teardown()
@@ -419,7 +431,7 @@ def _open(path: Path) -> dict:
         backends.KokoroTTS.sample_rate,
         # One cache dir per engine: cues are keyed by start time, so without
         # this the new engine's words would play the old engine's audio.
-        CACHE_DIR / "tts" / _cache_key(path) / backends.current_backend_name(),
+        _tts_root(path),
         tts_model.voice,
         enabled=TTS_ON,
     )
@@ -439,7 +451,7 @@ def _open(path: Path) -> dict:
     session.scheduler = scheduler
     session.tts = tts
     session.chapters = chapters
-    scheduler.start()
+    # The scheduler stays paused until POST /api/asr selects a model.
     if TTS_ON:
         _warm_tts()
     # This video's PCM and remux are now on disk and in use; reclaim the rest.
@@ -449,6 +461,7 @@ def _open(path: Path) -> dict:
         "path": str(path),
         "duration": duration,
         "chunks": len(chunks),
+        "started": False,
         "lookahead": LOOKAHEAD,
         "url": "/media",
         "playback": playback.state(),
@@ -474,6 +487,7 @@ class TTSReq(BaseModel):
 
 class AsrReq(BaseModel):
     name: str
+    start: bool = True
 
 
 @app.get("/api/asr")
@@ -483,13 +497,19 @@ def asr() -> dict:
 
 @app.post("/api/asr")
 def set_asr(req: AsrReq) -> dict:
-    """Switch engine. Un-run chunks use the new one; cached ones keep theirs.
-    Warms off-thread: a first Phonon run compiles shaders (~20 s)."""
+    """Select an engine and, by default, start the paused transcription."""
     try:
         backends.set_backend(req.name)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    threading.Thread(target=_warm_backend, daemon=True, name="warm-backend").start()
+    if req.start and session.scheduler:
+        if session.path and session.tts:
+            session.tts.root = _tts_root(session.path)
+        session.scheduler.start()
+    threading.Thread(
+        target=_warm_backend, args=(req.name.strip().lower(),),
+        daemon=True, name="warm-backend",
+    ).start()
     return _asr_state()
 
 

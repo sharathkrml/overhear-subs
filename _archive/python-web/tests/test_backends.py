@@ -10,7 +10,7 @@ import pytest
 import numpy as np
 
 import backends
-from backends import WhisperASR, resolve_model
+from backends import WhisperASR, WhisperXASR, resolve_model
 
 
 # ------------------------------------------------------------------ resolve
@@ -36,9 +36,10 @@ def test_backend_auto_detects_and_translates():
     assert asr.model == backends.TRANSLATE_ASR
 
 
-def test_default_backend_is_phonon():
-    # LT_ASR is unset in the test env, so this is the import-time default.
-    assert backends.ASR == "phonon"
+def test_no_backend_is_selected_automatically():
+    assert backends._asr_name is None
+    with pytest.raises(ValueError, match="select an ASR backend"):
+        backends.get_backend()
     assert isinstance(backends.get_backend("phonon"), backends.PhononASR)
 
 
@@ -54,6 +55,109 @@ def test_whisper_maps_segments_with_offset_and_skips_silence(monkeypatch):
     monkeypatch.setitem(sys.modules, "mlx_whisper", fake)
     cues = WhisperASR("whatever").run(np.zeros(16000, dtype=np.float32), 10.0)
     assert [(c.start, c.end, c.source) for c in cues] == [(10.5, 11.5, "hello")]
+
+
+# ------------------------------------------------------------------ whisperx
+
+
+def test_whisperx_loads_on_cpu_aligns_and_maps_offsets(monkeypatch):
+    seen = {}
+    raw = [{"start": 0.2, "end": 1.8, "text": " hello world "}]
+
+    class Pipeline:
+        def transcribe(self, audio, **kwargs):
+            seen["audio"] = audio
+            seen["transcribe"] = kwargs
+            return {"segments": raw, "language": "en"}
+
+    def load_model(model, device, **kwargs):
+        seen["load_model"] = (model, device, kwargs)
+        return Pipeline()
+
+    def load_align_model(language, device):
+        seen["align_model"] = (language, device)
+        return object(), {"language": language}
+
+    def align(segments, model, metadata, audio, device, **kwargs):
+        seen["align"] = (segments, device, kwargs)
+        return {"segments": [{"start": 0.4, "end": 1.6, "text": "hello world"}]}
+
+    fake = types.ModuleType("whisperx")
+    fake.load_model, fake.load_align_model, fake.align = load_model, load_align_model, align
+    monkeypatch.setitem(sys.modules, "whisperx", fake)
+
+    asr = WhisperXASR("large-v3", device="cpu", compute_type="int8")
+    cues = asr.run(np.zeros(16000, dtype=np.float32), 10.0)
+
+    assert [(c.start, c.end, c.source) for c in cues] == [(10.4, 11.6, "hello world")]
+    assert seen["load_model"] == (
+        "large-v3", "cpu", {"compute_type": "int8", "language": None, "task": "transcribe"})
+    assert seen["transcribe"]["batch_size"] == 4
+    assert seen["transcribe"]["task"] == "transcribe"
+    assert seen["audio"].dtype == np.float32
+    assert seen["align_model"] == ("en", "cpu")
+    assert seen["align"][1:] == ("cpu", {"return_char_alignments": False})
+    assert asr.language == "en"  # later chunks reuse the detected language
+
+
+def test_whisperx_keeps_segment_timings_when_alignment_is_unavailable(monkeypatch):
+    class Pipeline:
+        def transcribe(self, audio, **kwargs):
+            return {"segments": [
+                {"start": 0.5, "end": 1.5, "text": "kept"},
+                {"start": 2.0, "end": 2.0, "text": "zero length"},
+                {"start": 3.0, "end": 4.0, "text": "   "},
+            ], "language": "xx"}
+
+    def no_align_model(*args, **kwargs):
+        raise ValueError("no default align-model")
+
+    fake = types.ModuleType("whisperx")
+    fake.load_model = lambda *a, **kw: Pipeline()
+    fake.load_align_model = no_align_model
+    monkeypatch.setitem(sys.modules, "whisperx", fake)
+
+    cues = WhisperXASR().run(np.zeros(16000, dtype=np.float32), 5.0)
+    assert [(c.start, c.end, c.source) for c in cues] == [(5.5, 6.5, "kept")]
+
+
+def test_whisperx_translation_skips_alignment(monkeypatch):
+    seen = {}
+
+    class Pipeline:
+        def transcribe(self, audio, **kwargs):
+            seen["transcribe"] = kwargs
+            return {"segments": [
+                {"start": 0.2, "end": 1.8, "text": "English translation"},
+            ], "language": "ja"}
+
+    def load_model(model, device, **kwargs):
+        seen["load_model"] = kwargs
+        return Pipeline()
+
+    def unexpected_alignment(*args, **kwargs):
+        seen["alignment_called"] = True
+        raise AssertionError("translation mode must not align")
+
+    fake = types.ModuleType("whisperx")
+    fake.load_model = load_model
+    fake.load_align_model = unexpected_alignment
+    fake.align = unexpected_alignment
+    monkeypatch.setitem(sys.modules, "whisperx", fake)
+
+    asr = WhisperXASR("small", device="cpu", compute_type="int8", task="translate")
+    cues = asr.run(np.zeros(16000, dtype=np.float32), 5.0)
+
+    assert [(c.start, c.end, c.source) for c in cues] == [(5.2, 6.8, "English translation")]
+    assert seen["load_model"]["task"] == "translate"
+    assert seen["transcribe"]["task"] == "translate"
+    assert not seen.get("alignment_called")
+
+
+def test_whisperx_without_the_package_says_how_to_install(monkeypatch):
+    monkeypatch.setitem(sys.modules, "whisperx", None)
+    with pytest.raises(RuntimeError, match="make setup-whisperx"):
+        WhisperXASR().warm()
 
 
 # ------------------------------------------------------------------- phonon
@@ -97,6 +201,29 @@ def test_unknown_backend_is_rejected():
         backends.set_backend("conformer")
     with pytest.raises(ValueError):
         backends.get_backend("conformer")
+
+
+@pytest.mark.parametrize("name", ["whisperx", "whisperx-translate"])
+def test_whisperx_selection_requires_the_optional_install(monkeypatch, name):
+    monkeypatch.setattr(backends, "whisperx_available", lambda: False)
+    with pytest.raises(ValueError, match="setup-whisperx"):
+        backends.set_backend(name)
+
+
+@pytest.mark.parametrize("name", ["whisperx", "whisperx-translate"])
+def test_whisperx_selection_resets_language_for_the_new_video(monkeypatch, name):
+    prev, old = backends._asr_name, backends._backends
+    try:
+        task = "translate" if name == "whisperx-translate" else "transcribe"
+        backends._backends = {name: WhisperXASR(language="en", task=task)}
+        monkeypatch.setattr(backends, "whisperx_available", lambda: True)
+        backends.set_backend(name)
+        assert backends.current_backend_name() == name
+        assert backends._backends[name].language is None
+        assert backends._backends[name].task == task
+    finally:
+        backends._asr_name = prev
+        backends._backends = old
 
 
 def test_backend_switch_is_sticky_and_both_stay_resident(monkeypatch):

@@ -62,7 +62,7 @@
         <button type="button" id="empty-open" class="btn primary large">Open Video…</button>
         <p class="hint" id="empty-hint">Local files only · nothing leaves your Mac · ⌘O</p>
         <ul class="chips" aria-label="Highlights">
-          <li id="engine-chip">English · fast (Phonon-2)</li>
+          <li id="engine-chip">Choose a transcription model</li>
           <li>Click-to-seek transcript</li>
           <li>SRT · VTT · TXT</li>
         </ul>
@@ -93,6 +93,23 @@
         <a href="/api/export?fmt=vtt">VTT</a>
         <a href="/api/export?fmt=txt">TXT</a>
       </div>
+
+      <form class="model-picker" id="model-picker" hidden role="dialog"
+            aria-labelledby="model-picker-title" aria-describedby="model-picker-copy">
+        <div class="model-card">
+          <h2 id="model-picker-title">Choose a transcription model</h2>
+          <p id="model-picker-copy">Nothing is transcribed until you pick one.</p>
+          <label class="model-field">
+            <span>Model</span>
+            <select id="model-select" aria-label="Transcription model" disabled></select>
+          </label>
+          <p class="model-note" id="model-picker-note" hidden></p>
+          <div class="model-actions">
+            <button type="button" class="btn" id="model-dismiss">Not now</button>
+            <button type="submit" class="btn primary" id="model-start" disabled>Start transcription</button>
+          </div>
+        </div>
+      </form>
 
       <div class="overlay" id="overlay"></div>
 
@@ -204,9 +221,9 @@
     <div class="panel-head">
       <h2>Transcript</h2>
       <div class="panel-actions">
-        <label class="asr-wrap" title="Whisper: any language to English. Phonon-2: English only, ~10x faster.">
-          <span class="sr-only">Transcription engine</span>
-          <select class="ctl-select" id="asr" aria-label="Transcription engine"></select>
+        <label class="asr-wrap" title="Choose a model after opening a video. Transcription starts only after selection.">
+          <span class="sr-only">Transcription model</span>
+          <select class="ctl-select" id="asr" aria-label="Transcription model" disabled></select>
         </label>
         <button type="button" class="btn" id="copy-all" title="Copy the whole transcript">Copy</button>
         <label class="toggle">
@@ -225,11 +242,11 @@
     <div class="panel-intro" id="panel-intro">
       <span class="pi-mark" aria-hidden="true"></span>
       <p class="pi-title">Your transcript lands here</p>
-      <p class="pi-text">As the video plays, the parts coming up are transcribed
-        and saved before you reach them, so the words are already on screen when
-        the scene does. Click any line to seek.</p>
+      <p class="pi-text">Open a video and choose a transcription model. As the
+        video plays, the parts coming up are saved before you reach them, so the
+        words are already on screen when the scene does. Click any line to seek.</p>
       <ul class="pi-list">
-        <li id="engine-note">English · fast (Phonon-2)</li>
+        <li id="engine-note">Select a model to start transcription</li>
         <li>Click-to-seek transcript</li>
         <li>Export SRT · VTT · TXT</li>
       </ul>

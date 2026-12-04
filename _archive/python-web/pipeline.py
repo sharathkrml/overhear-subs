@@ -724,10 +724,11 @@ class LookaheadScheduler:
     do 10:00→finish, then 0:00→10:00). Results are cached by chunk index, so a
     backward seek re-serves them instantly.
 
-    Transcription runs eagerly: the worker sweeps the whole file as fast as the
-    GPU allows, so it is always ahead of or past the playhead. `lookahead` is
-    only the threshold the client uses to decide it has enough transcript to
-    colour the playhead indicator -- it does not gate the worker.
+    Once the user selects a model, transcription runs eagerly: the worker
+    sweeps the whole file as fast as the GPU allows, so it is always ahead of or
+    past the playhead. `lookahead` is only the threshold the client uses to
+    decide it has enough transcript to colour the playhead indicator -- it does
+    not gate the worker.
     """
 
     # A chunk that fails deterministically (corrupt audio, an unrecoverable OOM)
@@ -759,15 +760,28 @@ class LookaheadScheduler:
 
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._started = False
         self._tries: dict[int, int] = {}
         self._thread = threading.Thread(target=self._loop, daemon=True)
 
+    @property
+    def started(self) -> bool:
+        return self._started
+
     def start(self) -> None:
-        self._thread.start()
+        """Start once, after the user has selected a transcription model."""
+        with self._lock:
+            if self._started or self._stop.is_set():
+                return
+            self._started = True
+            self._thread.start()
 
     def stop(self) -> None:
-        self._stop.set()
-        self._thread.join(timeout=5.0)
+        with self._lock:
+            self._stop.set()
+            started = self._started
+        if started:
+            self._thread.join(timeout=5.0)
 
     def set_playhead(self, t: float) -> None:
         with self._lock:
@@ -789,9 +803,10 @@ class LookaheadScheduler:
                 "chunks_total": len(self.chunks),
                 "cached": sorted(self.cache),
                 "failed": sorted(self.failed),
-                "finished": done >= len(self.chunks),
+                "started": self._started,
+                "finished": self._started and done >= len(self.chunks),
                 "error": self.error,
-                "warming": self.warming and done == 0 and self.error is None,
+                "warming": self._started and self.warming and done == 0 and self.error is None,
             }
 
     def all_cues(self) -> list[Cue]:

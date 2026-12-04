@@ -304,6 +304,32 @@ def wait_until(predicate, timeout=3.0):
     return False
 
 
+def test_scheduler_waits_for_explicit_model_selection():
+    log = []
+    scheduler = make_scheduler(make_chunks(2), log)
+    time.sleep(0.05)
+    assert log == [], "opening a video must not transcribe before selection"
+    assert scheduler.state()["started"] is False
+    assert scheduler.state()["finished"] is False
+    assert scheduler.state()["warming"] is False
+
+    scheduler.start()
+    scheduler.start()  # idempotent: two selection requests cannot start two workers
+    assert wait_until(lambda: scheduler.state()["finished"])
+    scheduler.stop()
+    assert log == [0, 1]
+
+
+def test_scheduler_can_be_torn_down_before_it_starts():
+    log = []
+    scheduler = make_scheduler(make_chunks(1), log)
+    scheduler.stop()
+    scheduler.start()
+    time.sleep(0.05)
+    assert scheduler.state()["started"] is False
+    assert log == []
+
+
 def test_fills_to_end():
     log = []
     scheduler = make_scheduler(make_chunks(4), log)
@@ -413,7 +439,7 @@ def test_seek_back_serves_from_cache():
 def test_warming_clears_after_first_chunk():
     log = []
     scheduler = make_scheduler(make_chunks(3), log)
-    assert scheduler.state()["warming"] is True
+    assert scheduler.state()["warming"] is False
     scheduler.start()
     assert wait_until(lambda: scheduler.state()["warming"] is False)
     scheduler.stop()

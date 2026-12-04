@@ -1,6 +1,8 @@
 """Session-lifecycle tests for the FastAPI layer: the cancellation generation,
 teardown, and export formatting. No ffmpeg, no models, no network."""
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi import HTTPException
 
@@ -160,11 +162,96 @@ def test_export_is_served_as_a_download():
 
 def test_asr_state_lists_all_engines():
     state = _asr_state()
-    assert set(state["available"]) == {"whisper", "phonon"}
-    assert state["current"] in state["available"]
+    assert set(state["available"]) == {"whisper", "whisperx", "whisperx-translate", "phonon"}
+    assert state["current"] is None or state["current"] in state["available"]
+    assert set(state["models"]) == set(state["available"])
 
 
 def test_set_asr_rejects_unknown():
     with pytest.raises(HTTPException) as caught:
         app_mod.set_asr(AsrReq(name="conformer"))
     assert caught.value.status_code == 400
+
+
+class _Scheduler:
+    def __init__(self):
+        self.started = False
+        self.starts = 0
+
+    def start(self):
+        self.starts += 1
+        self.started = True
+
+
+def test_model_selection_starts_the_paused_scheduler(tmp_path, monkeypatch):
+    scheduler = _Scheduler()
+    fake = Session()
+    fake.path = _clip(tmp_path)
+    fake.scheduler = scheduler
+    fake.tts = SimpleNamespace(root=None)
+    monkeypatch.setattr(app_mod, "session", fake)
+    monkeypatch.setattr(app_mod.backends, "set_backend", lambda name: None)
+    monkeypatch.setattr(app_mod, "_warm_backend", lambda name: None)
+    monkeypatch.setattr(app_mod, "_tts_root", lambda path: tmp_path / "tts" / "phonon")
+
+    state = app_mod.set_asr(AsrReq(name="phonon"))
+
+    assert scheduler.starts == 1 and scheduler.started
+    assert fake.tts.root == tmp_path / "tts" / "phonon"
+    assert state["started"] is True
+
+
+def test_model_can_be_selected_without_starting_during_a_switch(tmp_path, monkeypatch):
+    scheduler = _Scheduler()
+    fake = Session()
+    fake.path = _clip(tmp_path)
+    fake.scheduler = scheduler
+    monkeypatch.setattr(app_mod, "session", fake)
+    monkeypatch.setattr(app_mod.backends, "set_backend", lambda name: None)
+    monkeypatch.setattr(app_mod, "_warm_backend", lambda name: None)
+
+    state = app_mod.set_asr(AsrReq(name="whisper", start=False))
+
+    assert scheduler.starts == 0 and not scheduler.started
+    assert state["started"] is False
+
+
+def test_open_prepares_media_but_waits_for_model_selection(tmp_path, monkeypatch):
+    clip = _clip(tmp_path)
+    fake_session = Session()
+    monkeypatch.setattr(app_mod, "session", fake_session)
+    monkeypatch.setattr(app_mod, "_open_gen", 0)
+    monkeypatch.setattr(app_mod, "_teardown", lambda: None)
+    monkeypatch.setattr(app_mod, "TTS_ON", False)
+    monkeypatch.setattr(app_mod, "_prune_cache", lambda: None)
+
+    class Playback:
+        def start(self):
+            pass
+
+        def state(self):
+            return {"ready": True}
+
+    class Worker:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(app_mod, "PlaybackPrep", lambda path: Playback())
+    monkeypatch.setattr(app_mod, "build_media", lambda path, progress: (
+        SimpleNamespace(slice=lambda a, b: None), 4.0, [(0.0, 4.0)]))
+    monkeypatch.setattr(app_mod.backends, "get_tts", lambda: SimpleNamespace(
+        speak=lambda text: None, voice="af_heart"))
+    monkeypatch.setattr(app_mod.backends, "get_llm", lambda: SimpleNamespace(
+        chapters=lambda text, prev: [], has_model=lambda: False))
+    monkeypatch.setattr(app_mod, "TTSSynthesizer", Worker)
+    monkeypatch.setattr(app_mod, "Chapterer", Worker)
+
+    info = app_mod._open(clip)
+
+    assert info["started"] is False
+    assert fake_session.scheduler is not None
+    assert fake_session.scheduler.started is False
+    assert fake_session.scheduler.all_cues() == []

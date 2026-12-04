@@ -24,6 +24,11 @@ const el = {
   helpClose: $("help-close"),
   copyAll: $("copy-all"),
   asr: $("asr"),
+  modelPicker: $("model-picker"),
+  modelSelect: $("model-select"),
+  modelStart: $("model-start"),
+  modelDismiss: $("model-dismiss"),
+  modelNote: $("model-picker-note"),
   engineChip: $("engine-chip"),
   engineNote: $("engine-note"),
   overlay: $("overlay"),
@@ -102,6 +107,9 @@ const S = {
   speak: false,
   tts: null,
   asr: null,
+  transcriptionStarted: false,
+  asrBusy: false,
+  modelPickerDismissed: false,
   pendingSeek: null, // playhead to restore after an engine-switch reopen
   pendingPlay: false, // resume playback after that reopen
   chapters: null,
@@ -685,7 +693,11 @@ function renderState(state) {
   // One widget must never starve the rest: cues arrive over their own channel,
   // so a throw here used to freeze chapters and the meter while the transcript
   // kept growing. Log it and move on.
-  for (const [key, render] of [["tts", renderTTS], ["asr", renderASR], ["chapters", renderChapters]]) {
+  for (const [key, render] of [
+    ["tts", renderTTS],
+    ["asr", (state) => renderASR(state.asr)],
+    ["chapters", renderChapters],
+  ]) {
     if (!state[key]) continue;
     try {
       render(state);
@@ -703,8 +715,9 @@ function renderState(state) {
     }
     return;
   }
+  S.transcriptionStarted = state.started !== false;
   S.finished = !!state.finished;
-  S.warming = !!state.warming;
+  S.warming = S.transcriptionStarted && !!state.warming;
 
   paintCells(state);
 
@@ -721,6 +734,15 @@ function renderState(state) {
   paintPhase();
   el.save.hidden = !S.finished || !el.veil.hidden;
   if (!el.veil.hidden) return;
+
+  if (!S.transcriptionStarted) {
+    el.pulse.classList.remove("live", "done");
+    el.note.textContent = "Choose a transcription model to start";
+    el.note.classList.remove("ahead", "behind");
+    showPanel("text");
+    el.panelEmpty.textContent = "Select a model in the Transcript header. Nothing is transcribed before you choose.";
+    return;
+  }
 
   const ahead = state.ahead ?? 0;
   const done = state.chunks_done ?? 0;
@@ -832,6 +854,15 @@ function paintPhase() {
   const converting =
     S.pendingVideo && S.playback && !S.playback.ready && !S.playback.error;
   const file = el.fileName.textContent;
+  const choosingModel =
+    S.phase === "playing" && S.hasMedia && S.videoReady &&
+    !S.transcriptionStarted && !S.asrBusy && !S.modelPickerDismissed;
+  if (choosingModel && el.modelPicker.hidden) {
+    el.modelPicker.hidden = false;
+    requestAnimationFrame(() => el.modelSelect.focus());
+  } else if (!choosingModel) {
+    el.modelPicker.hidden = true;
+  }
 
   if (S.phase === "idle") {
     hideVeil();
@@ -904,6 +935,15 @@ function paintPhase() {
 
   hideVeil();
 
+  if (S.hasMedia && !S.transcriptionStarted) {
+    hideBanner();
+    el.note.textContent = "Choose a transcription model to start";
+    el.note.classList.remove("ahead", "behind");
+    showPanel("text");
+    el.panelEmpty.textContent = "Select a model in the Transcript header. Nothing is transcribed before you choose.";
+    return;
+  }
+
   if (S.hasMedia && S.warming) {
     showBanner(modelHint());
   } else {
@@ -930,68 +970,140 @@ function hideControls() {
 
 // -------------------------------------------------- engine picker (ASR)
 
-// Whisper hears any language and translates to English; Phonon-2 is English
-// only and ~10x faster. Switching mid-video applies to chunks not yet run;
-// already-transcribed chunks keep their old transcript.
+// Whisper translates to English; WhisperX aligns the original language;
+// Phonon-2 is English-only and ~10x faster. Every newly opened video waits for
+// an explicit selection, even when the same engine was used previously.
 const ASR_LABELS = {
-  whisper: "Auto → English (Whisper)",
-  phonon: "English · fast (Phonon-2)",
+  whisper: "Whisper · Auto → English",
+  whisperx: "WhisperX · aligned · original language",
+  "whisperx-translate": "WhisperX · Translate → English",
+  phonon: "Phonon-2 · English · fast",
 };
 
 function modelHint() {
   if (S.asr?.current === "whisper")
-    return "Loading Auto → English… first run downloads ~3 GB";
-  return "Loading Phonon-2… first run downloads ~164 MB";
+    return "Loading Whisper… first run downloads ~3 GB";
+  if (S.asr?.current === "whisperx-translate") {
+    const model = S.asr.models?.["whisperx-translate"] || "small";
+    return `Downloading/loading WhisperX ${model} translation… alignment is skipped`;
+  }
+  if (S.asr?.current === "whisperx") {
+    const model = S.asr.models?.whisperx || "small";
+    return `Downloading/loading WhisperX ${model}… first run fetches ASR + alignment weights`;
+  }
+  if (S.asr?.current === "phonon")
+    return "Loading Phonon-2… first run downloads ~164 MB";
+  return "Choose a transcription model to start";
+}
+
+function renderModelPicker(state) {
+  const available = state.available || [];
+  const signature = available.map((name) => `${name}:${state.installed?.[name] !== false}`).join("|");
+  if (el.modelSelect.dataset.signature !== signature) {
+    const placeholder = new Option("Select a model…", "");
+    placeholder.disabled = true;
+    el.modelSelect.replaceChildren(placeholder, ...available.map((name) => {
+      const option = new Option(ASR_LABELS[name] || name, name);
+      option.disabled = state.installed?.[name] === false;
+      if (option.disabled) option.title = "Install optional support with: make setup-whisperx";
+      return option;
+    }));
+    el.modelSelect.dataset.signature = signature;
+    el.modelSelect.value = "";
+  }
+  if (state.started && state.current) el.modelSelect.value = state.current;
+  el.modelSelect.disabled = !state.has_media || S.asrBusy || !available.length;
+  el.modelStart.disabled = S.asrBusy || !el.modelSelect.value;
+  const missing = available.some((name) => state.installed?.[name] === false);
+  el.modelNote.hidden = !missing;
+  if (missing) el.modelNote.textContent = "WhisperX requires: make setup-whisperx";
 }
 
 function renderASR(state) {
   if (!state || !el.asr) return; // no select in a stale page: stay silent
   S.asr = state;
-  if (el.asr.options.length !== (state.available || []).length) {
-    el.asr.replaceChildren(
-      ...state.available.map((n) => new Option(ASR_LABELS[n] || n, n))
-    );
+  S.transcriptionStarted = !!state.started;
+  const available = state.available || [];
+  if (el.asr.options.length !== available.length + 1) {
+    const placeholder = new Option("Select a model…", "");
+    placeholder.disabled = true;
+    el.asr.replaceChildren(placeholder, ...available.map((name) => {
+      const option = new Option(ASR_LABELS[name] || name, name);
+      if (state.installed?.[name] === false) {
+        option.disabled = true;
+        option.title = "Install optional support with: make setup-whisperx";
+      }
+      return option;
+    }));
   }
-  el.asr.value = state.current;
-  const label = ASR_LABELS[state.current] || state.current;
+  for (const option of el.asr.options) {
+    if (!option.value) continue;
+    option.disabled = state.installed?.[option.value] === false;
+  }
+  el.asr.disabled = !state.has_media || S.asrBusy;
+  el.asr.value = state.started ? state.current || "" : "";
+  const label = state.started ? ASR_LABELS[state.current] || state.current : "Choose a transcription model";
   if (el.engineChip) el.engineChip.textContent = label;
-  if (el.engineNote) el.engineNote.textContent = label;
+  if (el.engineNote) el.engineNote.textContent = state.started
+    ? label
+    : state.has_media
+      ? "Select a model to start transcription"
+      : "Choose a model after opening a video";
+  renderModelPicker(state);
 }
 
 async function setASR(name) {
   const prev = S.asr?.current;
-  if (name === prev) {
+  if (name === prev && S.transcriptionStarted) {
     setStatus(`Already on ${ASR_LABELS[name] || name}`);
     return;
   }
+  const switching = !!(S.hasMedia && S.mediaInfo && S.transcriptionStarted && name !== prev);
+  S.asrBusy = true;
   el.asr.disabled = true;
   try {
-    const res = await fetch("/api/asr", {
+    // On a switch, select first but leave the old scheduler alone. Reopening
+    // below installs a paused scheduler, then the second request starts it.
+    let res = await fetch("/api/asr", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, start: !switching }),
     });
     if (!res.ok) throw new Error(await res.text());
     renderASR(await res.json());
     if (!S.hasMedia || !S.mediaInfo) {
-      setStatus(`Engine → ${ASR_LABELS[name] || name} (applies to the next video)`);
+      setStatus(`Engine → ${ASR_LABELS[name] || name} (select it after opening a video)`);
       return;
     }
-    // A finished video has nothing left for the new engine to do, and a partial
-    // one would end up half old-engine, half new — so reopen the same file and
-    // transcribe it all with the new engine, keeping your place.
+    if (!switching) {
+      setStatus(`Transcribing with ${ASR_LABELS[name] || name}`);
+      return;
+    }
+    // Avoid a half-old, half-new transcript: reopen and keep your place.
     S.pendingSeek = el.video.currentTime || 0;
     S.pendingPlay = !el.video.paused;
     ttsReset(); // decoded audio is keyed by time, not text — drop it
     setStatus(`Engine → ${ASR_LABELS[name] || name} — retranscribing…`);
-    await open(S.mediaInfo.path);
+    if (!await open(S.mediaInfo.path)) throw new Error("could not reopen the video");
+    res = await fetch("/api/asr", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, start: true }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    renderASR(await res.json());
+    setStatus(`Transcribing with ${ASR_LABELS[name] || name}`);
   } catch (e) {
     S.pendingSeek = null;
     S.pendingPlay = false;
-    setStatus(`Engine switch: ${e.message}`, true);
-    if (S.asr) el.asr.value = S.asr.current; // revert the picker
+    setStatus(`Model selection: ${e.message}`, true);
   } finally {
-    el.asr.disabled = false;
+    S.asrBusy = false;
+    if (S.asr) {
+      S.asr.started = S.transcriptionStarted;
+      renderASR(S.asr);
+    }
+    paintPhase();
   }
 }
 
@@ -1289,7 +1401,7 @@ async function pick() {
 }
 
 async function open(path) {
-  if (!path) return;
+  if (!path) return false;
   const gen = ++S.gen;
   S.phase = "opening";
   S.prep = null;
@@ -1306,13 +1418,15 @@ async function open(path) {
     });
     if (!res.ok) throw new Error(await res.text());
     const info = await res.json();
-    if (gen !== S.gen) return; // cancelled or superseded while opening
+    if (gen !== S.gen) return false; // cancelled or superseded while opening
     applyMedia(path, info, `/media?t=${Date.now()}`);
+    return true;
   } catch (err) {
-    if (gen !== S.gen) return;
+    if (gen !== S.gen) return false;
     S.phase = S.hasMedia ? "playing" : "idle";
     setStatus(String(err.message || err), true);
     paintPhase();
+    return false;
   } finally {
     if (gen === S.gen) {
       el.open.disabled = false;
@@ -1335,6 +1449,14 @@ function resetSession() {
   S.prep = null;
   S.videoReady = false;
   S.warming = false;
+  S.transcriptionStarted = false;
+  S.modelPickerDismissed = false;
+  el.modelSelect.value = "";
+  if (S.asr) {
+    S.asr.has_media = false;
+    S.asr.started = false;
+    renderASR(S.asr);
+  }
   S.pendingVideo = null;
   S.phase = "idle";
   el.video.pause();
@@ -1371,7 +1493,15 @@ function applyMedia(path, info, url) {
   S.mediaInfo = info;
   S.playback = info.playback || { ready: true };
   S.videoReady = false;
-  S.warming = true;
+  S.transcriptionStarted = !!info.started;
+  S.warming = S.transcriptionStarted;
+  S.modelPickerDismissed = false;
+  el.modelSelect.value = "";
+  if (S.asr) {
+    S.asr.has_media = true;
+    S.asr.started = S.transcriptionStarted;
+    renderASR(S.asr);
+  }
   S.phase = "playing";
   buildCells(info.chunks || 1);
   el.fileName.textContent = path.split("/").pop();
@@ -1446,6 +1576,18 @@ el.volume.oninput = () => setVolume(el.volume.value);
 el.captions.onclick = toggleCaptions;
 el.speak.onclick = () => setSpeak(!S.speak);
 if (el.asr) el.asr.onchange = () => setASR(el.asr.value);
+el.modelSelect.onchange = () => {
+  el.modelStart.disabled = !el.modelSelect.value || S.asrBusy;
+};
+el.modelPicker.onsubmit = (event) => {
+  event.preventDefault();
+  if (el.modelSelect.value) setASR(el.modelSelect.value);
+};
+el.modelDismiss.onclick = () => {
+  S.modelPickerDismissed = true;
+  el.modelPicker.hidden = true;
+  el.asr.focus();
+};
 el.voice.onchange = () => setSpeak(S.speak);
 el.pip.onclick = togglePiP;
 el.fullscreen.onclick = toggleFullscreen;

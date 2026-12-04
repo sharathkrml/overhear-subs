@@ -1,18 +1,21 @@
-"""Whisper backend: auto-detect the spoken language, translate to English.
+"""Local ASR backends: Whisper translation, WhisperX alignment, and Phonon.
 
-Whisper's built-in `task="translate"` does any-language -> English in one pass,
-so there is a single backend and no separate translation stage.
+Whisper's built-in `task="translate"` does any-language -> English in one pass.
+WhisperX keeps the original language and adds forced alignment; Phonon-2 is
+English-only. The user picks one before transcription starts.
 
-Kokoro speaks those translated cues back for read-along. It needs espeak-ng as
-its grapheme-to-phoneme step, like every small open English TTS.
+Kokoro speaks those cues back for read-along. It needs espeak-ng as its
+grapheme-to-phoneme step, like every small open English TTS.
 
 mlx-lm names a topic every so often so the panel gets a chapter list. It runs
 in this process on the chapter worker thread, so its weights load on the first
-window rather than at boot and then stay resident next to Whisper.
+window rather than at boot and then stay resident next to the ASR model.
 """
 
 from __future__ import annotations
 
+import importlib.util
+import logging
 import os
 import re
 import threading
@@ -29,11 +32,17 @@ from pipeline import CACHE_DIR, SAMPLE_RATE, Cue
 # the full large-v3 weights, which are translate-capable.
 TRANSLATE_ASR = os.environ.get("LT_TRANSLATE_MODEL", "mlx-community/whisper-large-v3-mlx")
 
-# Two engines behind one interface. Whisper auto-detects any language and
-# translates to English; Phonon-2 is English-only and ~10x faster at 164 MB.
-ASR = os.environ.get("LT_ASR", "phonon").strip().lower()
+# WhisperX uses CTranslate2's Apple GPU backend. Its upstream default preserves
+# the source language, which lets the alignment model match the text.
+WHISPERX_MODEL = os.environ.get("LT_WHISPERX_MODEL", "small")
+WHISPERX_DEVICE = os.environ.get("LT_WHISPERX_DEVICE", "mps")
+WHISPERX_COMPUTE_TYPE = os.environ.get(
+    "LT_WHISPERX_COMPUTE_TYPE", "float16" if WHISPERX_DEVICE == "mps" else "int8")
+WHISPERX_BATCH_SIZE = int(os.environ.get("LT_WHISPERX_BATCH_SIZE", "4"))
 PHONON_MODEL = os.environ.get("LT_PHONON_MODEL", "phonon-2")
-ASR_BACKENDS = ("whisper", "phonon")
+ASR_BACKENDS = ("whisper", "whisperx", "whisperx-translate", "phonon")
+
+log = logging.getLogger("overhear-subs")
 
 # Kokoro is the fastest of the good small English voices and measured 12.7x
 # realtime on an M1 Pro, so a cue is spoken in ~4% of the look-ahead window.
@@ -149,6 +158,108 @@ class WhisperASR:
         return cues
 
 
+def whisperx_available() -> bool:
+    """Whether the optional WhisperX package is importable without loading it."""
+    try:
+        return importlib.util.find_spec("whisperx") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+class WhisperXASR:
+    """WhisperX batched ASR on Apple GPU, with optional forced alignment.
+
+    `task="transcribe"` preserves the spoken language and aligns it with a
+    language-specific model. `task="translate"` renders English but skips
+    alignment because those models expect source-language text.
+    """
+
+    def __init__(self, model: str = WHISPERX_MODEL, language: str | None = None,
+                 device: str = WHISPERX_DEVICE,
+                 compute_type: str = WHISPERX_COMPUTE_TYPE,
+                 batch_size: int = WHISPERX_BATCH_SIZE, task: str = "transcribe"):
+        if task not in ("transcribe", "translate"):
+            raise ValueError(f"unknown WhisperX task {task!r}")
+        self.model = model
+        self.language = language
+        self.device = device
+        self.compute_type = compute_type
+        self.batch_size = batch_size
+        self.task = task
+        self._model = None
+        self._align_model = None
+        self._align_metadata: dict | None = None
+        self._align_language: str | None = None
+        self._lock = threading.Lock()
+
+    def _load(self):
+        if self._model is None:
+            try:
+                import whisperx
+            except ImportError as exc:
+                raise RuntimeError(
+                    "WhisperX is not installed; run `make setup-whisperx`") from exc
+            self._model = whisperx.load_model(
+                self.model,
+                self.device,
+                compute_type=self.compute_type,
+                language=self.language,
+                task=self.task,
+            )
+        return self._model
+
+    def warm(self) -> None:
+        """Load ASR and VAD weights; alignment loads on the first detected language."""
+        with self._lock:
+            self._load()
+
+    @staticmethod
+    def _cues(segments: list[dict], offset: float) -> list[Cue]:
+        cues: list[Cue] = []
+        for seg in segments:
+            text = (seg.get("text") or "").strip()
+            start, end = float(seg.get("start", 0.0)), float(seg.get("end", 0.0))
+            if text and np.isfinite(start) and np.isfinite(end) and end > start:
+                cues.append(Cue(offset + max(0.0, start), offset + end, text))
+        return cues
+
+    def run(self, audio, offset: float) -> list[Cue]:
+        waveform = np.ascontiguousarray(audio, dtype=np.float32)
+        with self._lock:
+            result = self._load().transcribe(
+                waveform,
+                batch_size=self.batch_size,
+                language=self.language,
+                task=self.task,
+            )
+            segments = result.get("segments") or []
+            language = result.get("language")
+            # Detection is per file in upstream WhisperX. This process sees one
+            # video at a time, so remember the first result for later chunks.
+            if self.language is None and language:
+                self.language = language
+            if self.task == "transcribe" and segments and language:
+                try:
+                    import whisperx
+
+                    if self._align_language != language:
+                        self._align_model, self._align_metadata = whisperx.load_align_model(
+                            language, self.device)
+                        self._align_language = language
+                    aligned = whisperx.align(
+                        segments,
+                        self._align_model,
+                        self._align_metadata,
+                        waveform,
+                        self.device,
+                        return_char_alignments=False,
+                    )
+                    segments = aligned.get("segments") or segments
+                except Exception as exc:
+                    log.warning("WhisperX alignment failed for %s: %s", language, exc)
+        return self._cues(segments, offset)
+
+
 class PhononASR:
     """English-only transcription via fermion (Phonon-2, MLX).
 
@@ -203,42 +314,64 @@ class PhononASR:
 
 
 _backends: dict = {}
-_asr_name = ASR if ASR in ASR_BACKENDS else "whisper"
+_asr_name: str | None = None
 
 
-def current_backend_name() -> str:
+def current_backend_name() -> str | None:
     return _asr_name
 
 
 def set_backend(name: str):
-    """Switch engine. Each stays resident once loaded. Takes effect on the next
-    open — the client reopens the current video on switch, so in practice the
-    whole video is retranscribed with the new engine."""
+    """Select an engine. Each stays resident once loaded."""
     global _asr_name
     name = (name or "").strip().lower()
     if name not in ASR_BACKENDS:
         raise ValueError(f"unknown ASR backend {name!r} (want one of {ASR_BACKENDS})")
+    if name in ("whisperx", "whisperx-translate") and not whisperx_available():
+        raise ValueError("WhisperX is not installed; run `make setup-whisperx`")
     _asr_name = name
-    return get_backend()
+    backend = get_backend()
+    if isinstance(backend, WhisperXASR):
+        # The resident backend survives New/open; each video detects its own
+        # language instead of inheriting the previous video's first chunk.
+        backend.language = None
+    return backend
 
 
 def get_backend(name: str | None = None):
     """The resident model. No arg = the currently selected engine."""
     if name is None:
         name = _asr_name
+        if name is None:
+            raise ValueError("select an ASR backend before transcribing")
     if name not in ASR_BACKENDS:
         raise ValueError(f"unknown ASR backend {name!r} (want one of {ASR_BACKENDS})")
     if name not in _backends:
         if name == "whisper":
             _backends[name] = WhisperASR(TRANSLATE_ASR, None, "translate")
+        elif name in ("whisperx", "whisperx-translate"):
+            task = "translate" if name == "whisperx-translate" else "transcribe"
+            _backends[name] = WhisperXASR(task=task)
         else:  # phonon
             _backends[name] = PhononASR()
     return _backends[name]
 
 
 def asr_state() -> dict:
-    return {"current": _asr_name, "available": list(ASR_BACKENDS),
-            "models": {"whisper": TRANSLATE_ASR, "phonon": PHONON_MODEL}}
+    return {
+        "current": _asr_name,
+        "available": list(ASR_BACKENDS),
+        "models": {
+            "whisper": TRANSLATE_ASR,
+            "whisperx": WHISPERX_MODEL,
+            "whisperx-translate": WHISPERX_MODEL,
+            "phonon": PHONON_MODEL,
+        },
+        "installed": {
+            name: name not in ("whisperx", "whisperx-translate") or whisperx_available()
+            for name in ASR_BACKENDS
+        },
+    }
 
 
 # --------------------------------------------------------------------------
