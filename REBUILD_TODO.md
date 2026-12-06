@@ -28,6 +28,7 @@ Last updated: 2026-12-04
 - [x] Pin SHA256 checksums for model downloads (`ggml-small.bin` / `ggml-base.bin` from HF LFS pointers); streaming hash verification.
 - [x] In-process whisper.cpp integration (replaced CLI shell-out). `shortcut:` links Homebrew `libwhisper` (1.9.6) via bridging header; bundle as xcframework/SPM for a shippable app.
 - [x] Re-transcribe action, model delete (with confirmation), structured error banners with recovery actions, cancel transcription, and empty-state next steps (Apple HIG pass).
+- [x] Silero VAD (bundled model) skips music/silence so Whisper stops hallucinating "Thank you for watching" on intros.
 
 ## Pending / follow-ups
 - [ ] Bundle whisper.cpp as xcframework/SPM pinned release for distribution (current Homebrew link is dev-machine-only).
