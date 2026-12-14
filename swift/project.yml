@@ -9,9 +9,10 @@ settings:
     SWIFT_VERSION: "5.10"
     MACOSX_DEPLOYMENT_TARGET: "14.0"
     SWIFT_OBJC_BRIDGING_HEADER: Sources/LiveTranslate-Bridging-Header.h
-    HEADER_SEARCH_PATHS: "$(inherited) /opt/homebrew/opt/whisper-cpp/include /opt/homebrew/include"
-    LIBRARY_SEARCH_PATHS: "$(inherited) /opt/homebrew/opt/whisper-cpp/lib /opt/homebrew/lib"
-    OTHER_LDFLAGS: "$(inherited) -lwhisper -lggml"
+    # whisper.cpp v1.9.6 built from source (static, arm64, macOS 14 target, Metal embedded).
+    HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Vendor/whisper/include $(SRCROOT)/Vendor/whisper/include/ggml"
+    LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Vendor/whisper/lib"
+    OTHER_LDFLAGS: "$(inherited) -lwhisper -lparakeet -lggml -lggml-cpu -lggml-metal -lggml-base -lc++ -framework Metal -framework MetalKit -framework Accelerate"
 targets:
   LiveTranslate:
     type: application
