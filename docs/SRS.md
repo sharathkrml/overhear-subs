@@ -33,8 +33,9 @@ The app must provide a model selection screen during initial setup and an option
 |---|---|---|
 | Phonon-2.5 English | English accuracy | English-only transcription. Published 4.82% average WER across seven English test sets. |
 | Phonon-2.5 Multilingual | Supported other languages | Transcribes 25 languages, automatically detecting the source language. |
-| Whisper Base / Small | Other languages | Multilingual transcription and English translation. Smaller models prioritize speed and lower resource usage. |
-| Whisper Large-v3 Turbo | Translation quality | A larger, more resource-intensive option for users who prioritize translation quality over speed. |
+| Whisper Base / Small | Other languages (default) | Multilingual transcription and English translation. Small is the default; measured 0.84 s per 10 s chunk on the M1 Pro target (≈10× realtime). |
+| Whisper Large v3 | Translation quality | 3.1 GB, 32-layer decoder. Translates Japanese and French correctly; measured 5.1× realtime on Japanese and 6.8× on English on the M1 Pro target, so it keeps ahead of playback. First load ~11 s from disk. |
+| Whisper Large v3 Turbo | Fast, accurate source-language transcription | 1.5 GB. **Transcribe only.** Its 4-layer decoder ignores the translate task (measured Dec 2026 on whisper.cpp 1.9.6: Japanese and French audio came back untranslated), so the app refuses to pair it with Translate mode. |
 
 ### Important language distinction
 

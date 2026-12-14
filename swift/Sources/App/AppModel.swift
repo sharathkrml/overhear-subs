@@ -3,6 +3,12 @@ import AppKit
 import Combine
 import Foundation
 
+enum CaptionDock {
+    case right
+    case bottom
+    case hidden
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var player: AVPlayer?
@@ -23,7 +29,13 @@ final class AppModel: ObservableObject {
     @Published var error: AppError?
     @Published var statusLine: String = "Ready. Open a video."
     @Published var showModelSheet = false
-    @Published var showSidebar = true
+    @Published var captionDock: CaptionDock = .right
+    /// True while the caption list should track playback. Turns off when the
+    /// user scrolls away, back on after a seek or an explicit jump.
+    @Published var isFollowing = true
+    /// Scroll anchor for the caption list. The view writes it on user scroll;
+    /// the model writes it to follow playback or jump back to the live line.
+    @Published var captionScrollID: UUID?
 
     private var timeObserver: Any?
     private var keyMonitor: Any?
@@ -33,10 +45,10 @@ final class AppModel: ObservableObject {
 
     init() {
         refreshModelStatus()
-        // Arrow keys seek regardless of which control inside the window has focus.
+        // Keys work regardless of which control inside the window has focus.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self, self.handleSeekKey(event) else { return event }
+                guard let self, self.handleKey(event) else { return event }
                 return nil
             }
         }
@@ -60,6 +72,8 @@ final class AppModel: ObservableObject {
         segments = []
         currentSubtitleText = nil
         currentSegmentID = nil
+        isFollowing = true
+        captionScrollID = nil
         progress = 0
         lastObservedTime = 0
         cursor.set(0)
@@ -240,6 +254,27 @@ final class AppModel: ObservableObject {
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
         currentSubtitleText = segment.text
         currentSegmentID = segment.id
+        pinToCurrent()
+    }
+
+    /// Re-pins the caption list to the line playing right now, without seeking.
+    func followCurrentSegment() {
+        pinToCurrent()
+    }
+
+    func cycleCaptionDock() {
+        switch captionDock {
+        case .right: captionDock = .bottom
+        case .bottom: captionDock = .hidden
+        case .hidden: captionDock = .right
+        }
+    }
+
+    private func pinToCurrent() {
+        isFollowing = true
+        if let id = currentSegmentID {
+            captionScrollID = id
+        }
     }
 
     /// ←/→ jumps to the nearest subtitle start within 10s, otherwise skips 10s.
@@ -256,7 +291,11 @@ final class AppModel: ObservableObject {
         lastObservedTime = target
         let time = CMTime(seconds: target, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        isFollowing = true
         updateCurrentSubtitle(for: target)
+        if let id = currentSegmentID {
+            captionScrollID = id
+        }
     }
 
     nonisolated static func seekTarget(
@@ -286,7 +325,12 @@ final class AppModel: ObservableObject {
         return duration > 0 ? min(lower, duration) : lower
     }
 
-    private func handleSeekKey(_ event: NSEvent) -> Bool {
+    private func handleKey(_ event: NSEvent) -> Bool {
+        if event.modifierFlags.contains([.command, .shift]),
+           event.charactersIgnoringModifiers?.lowercased() == "c" {
+            cycleCaptionDock()
+            return true
+        }
         guard player != nil, videoURL != nil else { return false }
         guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
         // Ignore sheets (model picker) and open/save panels.
@@ -295,6 +339,7 @@ final class AppModel: ObservableObject {
         switch event.keyCode {
         case 123: seek(by: -1) // ←
         case 124: seek(by: 1) // →
+        case 3: followCurrentSegment() // F
         default: return false
         }
         return true
@@ -323,6 +368,8 @@ final class AppModel: ObservableObject {
         isTranscribing = false
         progress = 0
         transcribedRanges = []
+        isFollowing = true
+        captionScrollID = nil
 
         if useCache, let cached = SubtitleStore.shared.load(videoURL: videoURL, model: model, mode: mode), !cached.isEmpty {
             segments = cached
@@ -334,6 +381,17 @@ final class AppModel: ObservableObject {
         guard ModelStore.shared.isInstalled(model: model) else {
             segments = []
             statusLine = "Download \(model.label) to start transcription."
+            return
+        }
+
+        guard mode.isSupported(by: model) else {
+            segments = []
+            error = AppError(
+                title: "\(model.label) can't translate",
+                message: "It transcribes in the source language only. Choose another model, or switch to Transcribe mode.",
+                systemImage: "character.bubble",
+                recovery: .openModels
+            )
             return
         }
 
@@ -409,13 +467,24 @@ final class AppModel: ObservableObject {
             currentSegmentID = nil
             return
         }
-        if let seg = segments.first(where: { seconds >= $0.start && seconds <= $0.end }) {
-            currentSubtitleText = seg.text
-            currentSegmentID = seg.id
-        } else {
-            currentSubtitleText = nil
-            currentSegmentID = nil
+        let seg = Self.segment(at: seconds, in: segments)
+        currentSubtitleText = seg?.text
+        guard seg?.id != currentSegmentID else { return }
+        currentSegmentID = seg?.id
+        if isFollowing, let id = seg?.id {
+            captionScrollID = id
         }
+    }
+
+    /// The line being spoken. Holds the previous line through short pauses so
+    /// the caption does not blink between cues.
+    nonisolated static func segment(
+        at seconds: Double,
+        in segments: [SubtitleSegment],
+        gapGrace: Double = 1.5
+    ) -> SubtitleSegment? {
+        segments.first { seconds >= $0.start && seconds <= $0.end }
+            ?? segments.last { seconds > $0.end && seconds - $0.end <= gapGrace }
     }
 
     private func stopObservation() {

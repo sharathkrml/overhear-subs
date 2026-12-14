@@ -22,6 +22,7 @@
 		98352B3F17BBAA5AA8238858 /* ggml-silero-v6.2.0.bin in Resources */ = {isa = PBXBuildFile; fileRef = AE552C0030DD8515B36FE7F4 /* ggml-silero-v6.2.0.bin */; };
 		A6DF8FD510BB8EABC46EF521 /* LiveTranslateApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 611D3D61926B15DB6C7DA17D /* LiveTranslateApp.swift */; };
 		A955874D2496889392C7D13B /* AudioChunker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A305A3133C72274EA8B734F1 /* AudioChunker.swift */; };
+		ADD2BC87E8CE951BEC0F66AC /* CaptionPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51BA4F5AD11E978C54AC201A /* CaptionPanel.swift */; };
 		C0B350D65F54E8A2257B2681 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B96F98133483E8E51CC79D84 /* AppModel.swift */; };
 		EE4EA3714596248A0E6460A7 /* ModelDownloadSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13BA96FA0EBC2FCDE1BC1D9 /* ModelDownloadSheet.swift */; };
 /* End PBXBuildFile section */
@@ -42,6 +43,7 @@
 		19F6E0DB803AA7D586193705 /* AppError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppError.swift; sourceTree = "<group>"; };
 		27FC7A5402083B2DC66D16F1 /* WhisperCppEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhisperCppEngine.swift; sourceTree = "<group>"; };
 		4EB383F7AEB9CF3F560EAF77 /* SRTExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SRTExporter.swift; sourceTree = "<group>"; };
+		51BA4F5AD11E978C54AC201A /* CaptionPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionPanel.swift; sourceTree = "<group>"; };
 		5C4DE7CFE15DAD59C0837487 /* PlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerView.swift; sourceTree = "<group>"; };
 		611D3D61926B15DB6C7DA17D /* LiveTranslateApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTranslateApp.swift; sourceTree = "<group>"; };
 		686728E981A9902DA45B7360 /* LiveTranslateTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LiveTranslateTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -64,6 +66,7 @@
 			isa = PBXGroup;
 			children = (
 				B96F98133483E8E51CC79D84 /* AppModel.swift */,
+				51BA4F5AD11E978C54AC201A /* CaptionPanel.swift */,
 				150ABDE76B6EF5AC76DB29EF /* ContentView.swift */,
 				B69C719DDD9AAF384567DBEF /* ErrorBanner.swift */,
 				611D3D61926B15DB6C7DA17D /* LiveTranslateApp.swift */,
@@ -226,6 +229,7 @@
 				53CA954E9ECB64A14355507B /* AppError.swift in Sources */,
 				C0B350D65F54E8A2257B2681 /* AppModel.swift in Sources */,
 				A955874D2496889392C7D13B /* AudioChunker.swift in Sources */,
+				ADD2BC87E8CE951BEC0F66AC /* CaptionPanel.swift in Sources */,
 				233DEEF57211C5141EDDD66B /* ContentView.swift in Sources */,
 				55454B9220720374F66469A6 /* ErrorBanner.swift in Sources */,
 				A6DF8FD510BB8EABC46EF521 /* LiveTranslateApp.swift in Sources */,
@@ -305,12 +309,12 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				HEADER_SEARCH_PATHS = "$(inherited) /opt/homebrew/opt/whisper-cpp/include /opt/homebrew/include";
-				LIBRARY_SEARCH_PATHS = "$(inherited) /opt/homebrew/opt/whisper-cpp/lib /opt/homebrew/lib";
+				HEADER_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Vendor/whisper/include $(SRCROOT)/Vendor/whisper/include/ggml";
+				LIBRARY_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Vendor/whisper/lib";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
-				OTHER_LDFLAGS = "$(inherited) -lwhisper -lggml";
+				OTHER_LDFLAGS = "$(inherited) -lwhisper -lparakeet -lggml -lggml-cpu -lggml-metal -lggml-base -lc++ -framework Metal -framework MetalKit -framework Accelerate";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -408,13 +412,13 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				HEADER_SEARCH_PATHS = "$(inherited) /opt/homebrew/opt/whisper-cpp/include /opt/homebrew/include";
-				LIBRARY_SEARCH_PATHS = "$(inherited) /opt/homebrew/opt/whisper-cpp/lib /opt/homebrew/lib";
+				HEADER_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Vendor/whisper/include $(SRCROOT)/Vendor/whisper/include/ggml";
+				LIBRARY_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Vendor/whisper/lib";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
-				OTHER_LDFLAGS = "$(inherited) -lwhisper -lggml";
+				OTHER_LDFLAGS = "$(inherited) -lwhisper -lparakeet -lggml -lggml-cpu -lggml-metal -lggml-base -lc++ -framework Metal -framework MetalKit -framework Accelerate";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;

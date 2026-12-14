@@ -22,11 +22,14 @@ Native macOS app that plays a local video, transcribes its audio locally with Wh
 - macOS 14+ (Apple Silicon target)
 - Xcode + command line tools
 - [`xcodegen`](https://github.com/yonaskolb/XcodeGen)
-- whisper.cpp library (Homebrew):
 
 ```sh
-brew install whisper-cpp xcodegen
+brew install xcodegen
 ```
+
+whisper.cpp is vendored as a static library in `swift/Vendor/whisper/` (built from tag `v1.9.6`,
+arm64, macOS 14 deployment target, Metal backend embedded), so the app links nothing from Homebrew
+and runs on any Apple Silicon Mac.
 
 ## Run
 
@@ -56,7 +59,7 @@ Cached subtitle results are stored in:
 
 ## Notes
 
-- Engine is in-process whisper.cpp (`libwhisper` from Homebrew). For a shippable app, bundle whisper.cpp as an xcframework/SPM package.
+- Engine is in-process whisper.cpp, statically linked from `swift/Vendor/whisper/`. Rebuild instructions are in `swift/Vendor/whisper/README.md`.
 - Silero VAD model (`ggml-silero-v6.2.0.bin`, 885 KB) is bundled in `swift/Resources/`; whisper.cpp uses it to drop non-speech audio.
 - No cloud transcription, no accounts.
 - Performance claims should be measured on the target machine (M1 Pro).

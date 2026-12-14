@@ -14,12 +14,21 @@ struct ContentView: View {
                     .padding(.bottom, 10)
             }
             Divider()
-            HSplitView {
-                playerArea
-                    .frame(minWidth: 520, minHeight: 360)
-                if app.showSidebar {
-                    captionSidebar
-                        .frame(minWidth: 280, idealWidth: 340, maxWidth: 420)
+            if app.captionDock == .bottom {
+                VSplitView {
+                    playerArea
+                        .frame(minHeight: 360)
+                    CaptionPanel()
+                        .frame(minHeight: 120, idealHeight: 180, maxHeight: 320)
+                }
+            } else {
+                HSplitView {
+                    playerArea
+                        .frame(minWidth: 520, minHeight: 360)
+                    if app.captionDock == .right {
+                        CaptionPanel()
+                            .frame(minWidth: 280, idealWidth: 340, maxWidth: 420)
+                    }
                 }
             }
             Divider()
@@ -95,16 +104,20 @@ struct ContentView: View {
             Toggle("Subtitles", isOn: $app.subtitlesEnabled)
                 .toggleStyle(.switch)
 
-            Button {
-                app.showSidebar.toggle()
+            Menu {
+                Picker("Caption position", selection: $app.captionDock) {
+                    Text("Dock Right").tag(CaptionDock.right)
+                    Text("Dock Bottom").tag(CaptionDock.bottom)
+                    Text("Hidden").tag(CaptionDock.hidden)
+                }
+                .pickerStyle(.inline)
             } label: {
-                Image(systemName: "sidebar.left")
+                Image(systemName: "sidebar.right")
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(app.showSidebar ? .primary : .secondary)
-            .help(app.showSidebar ? "Hide Captions panel" : "Show Captions panel")
-            .accessibilityLabel("Captions panel")
-            .accessibilityValue(app.showSidebar ? "Shown" : "Hidden")
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Caption panel position (⌘⇧C)")
+            .accessibilityLabel("Caption panel position")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -173,90 +186,6 @@ struct ContentView: View {
         }
     }
 
-    private var captionSidebar: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Captions")
-                    .font(.headline)
-                Spacer()
-                Text("\(app.segments.count)")
-                    .font(.caption.monospacedDigit())
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(.quaternary)
-                    .clipShape(Capsule())
-            }
-            .padding(12)
-            Divider()
-
-            if app.segments.isEmpty {
-                VStack(spacing: 10) {
-                    Spacer()
-                    Image(systemName: "captions.bubble")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.secondary)
-                    Text(sidebarEmptyTitle)
-                        .foregroundStyle(.secondary)
-                    if !app.isTranscribing, app.videoURL != nil {
-                        if app.modelStatus != .ready {
-                            Text("Download \(app.selectedModel.label) to generate subtitles.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                            Button("Open Models") { app.showModelSheet = true }
-                        } else {
-                            Text("Generate subtitles for this video.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Button("Start Transcription") { app.retranscribe() }
-                        }
-                    }
-                    Spacer()
-                }
-                .padding()
-            } else {
-                ScrollViewReader { proxy in
-                    List(app.segments) { seg in
-                        Button {
-                            app.seek(to: seg)
-                        } label: {
-                            HStack(alignment: .top, spacing: 8) {
-                                Text(Self.timeLabel(seg.start))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 52, alignment: .leading)
-                                Text(seg.text)
-                                    .font(.callout)
-                                    .foregroundStyle(seg.id == app.currentSegmentID ? .primary : .secondary)
-                                    .multilineTextAlignment(.leading)
-                            }
-                            .padding(.vertical, 2)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .listRowBackground(seg.id == app.currentSegmentID ? Color.accentColor.opacity(0.15) : Color.clear)
-                        .id(seg.id)
-                    }
-                    .listStyle(.plain)
-                    .onChange(of: app.currentSegmentID) { _, id in
-                        if let id {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                proxy.scrollTo(id, anchor: .center)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private var sidebarEmptyTitle: String {
-        if app.isTranscribing { return "Transcribing…" }
-        if app.videoURL == nil { return "No video open" }
-        return "No captions yet"
-    }
-
     private var statusBar: some View {
         HStack(spacing: 12) {
             Circle()
@@ -289,10 +218,4 @@ struct ContentView: View {
         .padding(.vertical, 8)
     }
 
-    private static func timeLabel(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds))
-        let m = total / 60
-        let s = total % 60
-        return String(format: "%02d:%02d", m, s)
-    }
 }

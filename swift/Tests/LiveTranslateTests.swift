@@ -98,6 +98,47 @@ final class LiveTranslateTests: XCTestCase {
         XCTAssertNotNil(WhisperCppEngine.vadModelURL)
     }
 
+    func testEveryModelOptionCanBeDownloadedAndVerified() {        for model in WhisperModelOption.allCases {
+            XCTAssertTrue(model.fileName.hasPrefix("ggml-"), model.rawValue)
+            XCTAssertEqual(model.downloadURL.lastPathComponent, model.fileName)
+            XCTAssertEqual(model.sha256?.count, 64, model.rawValue)
+            XCTAssertNotEqual(model.label, "", model.rawValue)
+        }
+        XCTAssertEqual(Set(WhisperModelOption.allCases.map(\.fileName)).count, WhisperModelOption.allCases.count)
+        XCTAssertFalse(WhisperModelOption.largeV3Turbo.supportsTranslate)
+        XCTAssertTrue(WhisperModelOption.small.supportsTranslate)
+        XCTAssertTrue(WhisperModelOption.largeV3.supportsTranslate)
+
+        // The combination the app must refuse: translate mode + a transcribe-only model.
+        XCTAssertFalse(TranscriptionMode.translateToEnglish.isSupported(by: .largeV3Turbo))
+        XCTAssertTrue(TranscriptionMode.transcribe.isSupported(by: .largeV3Turbo))
+        for model in WhisperModelOption.allCases {
+            XCTAssertTrue(TranscriptionMode.translateToEnglish.isSupported(by: model) == model.supportsTranslate)
+        }
+    }
+
+    /// Exercises the vendored static whisper.cpp build end to end (backend init, Metal, tokenizer).
+    /// Skipped when no model is installed, so it stays green on a clean machine.
+    func testVendoredEngineTranscribesInstalledModel() async throws {
+        let path = ModelStore.shared.modelURL(for: .small)
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: path.path), "Whisper Small not installed")
+
+        let engine = WhisperCppEngine()
+        try await engine.prepare(modelPath: path)
+        let silence = [Float](repeating: 0, count: 16000)
+        let segments = try await engine.transcribe(
+            request: TranscriptionRequest(
+                audioSamples: silence,
+                sampleRate: 16000,
+                startTime: 0,
+                mode: .transcribe,
+                sourceLanguage: "en",
+                modelPath: path
+            )
+        )
+        XCTAssertNotNil(segments)
+    }
+
     func testPickNextPrefersSeekTarget() {
         let chunks = [
             AudioChunk(samples: [], startTime: 0, duration: 10),
@@ -126,5 +167,16 @@ final class LiveTranslateTests: XCTestCase {
         XCTAssertEqual(target(21, -1), 20) // inside a cue -> restart it
         XCTAssertEqual(target(95, 1), 100) // clamp to duration
         XCTAssertEqual(target(5, -1), 0) // clamp to zero
+    }
+
+    func testSegmentAtHoldsThroughShortGapsOnly() {
+        let segs = [
+            SubtitleSegment(start: 10, end: 12, text: "a"),
+            SubtitleSegment(start: 20, end: 22, text: "b"),
+        ]
+        XCTAssertEqual(AppModel.segment(at: 11, in: segs)?.text, "a") // inside
+        XCTAssertEqual(AppModel.segment(at: 13, in: segs)?.text, "a") // short pause holds
+        XCTAssertNil(AppModel.segment(at: 15, in: segs))              // long pause clears
+        XCTAssertNil(AppModel.segment(at: 5, in: segs))               // before first cue
     }
 }

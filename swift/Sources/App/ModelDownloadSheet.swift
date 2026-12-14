@@ -92,6 +92,11 @@ struct ModelDownloadSheet: View {
                     Text(model.fileName)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if !model.supportsTranslate {
+                        Text("Transcribe only — no English translation")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                     if installed, let size = ModelStore.shared.installedSize(model: model) {
                         Text("Installed • \(Self.formatBytes(size))")
                             .font(.caption)
